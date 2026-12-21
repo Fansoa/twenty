@@ -55,18 +55,28 @@ type RenderedElement = {
   props: object;
 };
 
+type RootOptions = {
+  identifierPrefix: string;
+  onUncaughtError: (error: Error) => void;
+};
+
 const loadRenderer = ({
   render,
   useEffect = () => {},
   onCreateRoot = () => {},
+  universalIdentifier = '123e4567-e89b-12d3-a456-426614174000',
 }: {
   render: (element: RenderedElement) => void;
   useEffect?: (effect: () => void) => void;
-  onCreateRoot?: (options: { onUncaughtError: (error: Error) => void }) => void;
+  onCreateRoot?: (options: RootOptions) => void;
+  universalIdentifier?: string | null;
 }) => {
   const source = unwrapDefineFrontComponentToDirectExport(`
     import { defineFrontComponent } from 'twenty-sdk/define';
-    export default defineFrontComponent({ component: () => null });
+    export default defineFrontComponent({
+      ${universalIdentifier === null ? '' : `universalIdentifier: '${universalIdentifier}',`}
+      component: () => null,
+    });
   `);
   const { code } = transformSync(source, { format: 'cjs' });
   const bundleModule: {
@@ -80,10 +90,7 @@ const loadRenderer = ({
     }
     if (specifier === 'react-dom/client') {
       return {
-        createRoot: (
-          _container: object,
-          options: { onUncaughtError: (error: Error) => void },
-        ) => {
+        createRoot: (_container: object, options: RootOptions) => {
           onCreateRoot(options);
           return { render };
         },
@@ -200,6 +207,53 @@ export const createSummarizeRecordEffect = () => () => null;
     await result;
     expect(onReady).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('passes a unique identifier prefix for each render of the same component', async () => {
+    vi.useFakeTimers();
+    const effects: (() => void)[] = [];
+    const identifierPrefixes: string[] = [];
+    const renderer = loadRenderer({
+      render: (element) => element.component(element.props),
+      useEffect: (effect) => effects.push(effect),
+      onCreateRoot: ({ identifierPrefix }) =>
+        identifierPrefixes.push(identifierPrefix),
+    });
+
+    const firstRender = renderer.default({});
+    const secondRender = renderer.default({});
+    effects.forEach((effect) => effect());
+    await Promise.all([firstRender, secondRender]);
+
+    expect(identifierPrefixes).toHaveLength(2);
+    expect(identifierPrefixes[0]).toMatch(
+      /^twenty-front-component-123e4567-e89b-12d3-a456-426614174000-[0-9a-f]{16}-$/,
+    );
+    expect(identifierPrefixes[1]).toMatch(
+      /^twenty-front-component-123e4567-e89b-12d3-a456-426614174000-[0-9a-f]{16}-$/,
+    );
+    expect(identifierPrefixes[0]).not.toBe(identifierPrefixes[1]);
+  });
+
+  it('passes an identifier prefix when the definition has no universal identifier', async () => {
+    vi.useFakeTimers();
+    const effects: (() => void)[] = [];
+    const identifierPrefixes: string[] = [];
+    const renderer = loadRenderer({
+      render: (element) => element.component(element.props),
+      useEffect: (effect) => effects.push(effect),
+      onCreateRoot: ({ identifierPrefix }) =>
+        identifierPrefixes.push(identifierPrefix),
+      universalIdentifier: null,
+    });
+
+    const result = renderer.default({});
+    effects.forEach((effect) => effect());
+    await result;
+
+    expect(identifierPrefixes).toEqual([
+      expect.stringMatching(/^twenty-front-component-[0-9a-f]{16}-$/),
+    ]);
   });
 
   it('rejects the initial render when mounting fails', async () => {

@@ -46,7 +46,30 @@ export const unwrapDefineFrontComponentToDirectExport = (
     `import { useEffect as __useEffect } from 'react';\n` +
     `import { jsx as __frontComponentJsx } from 'react/jsx-runtime';\n` +
     transformedSource +
-    `\nexport default function __renderFrontComponent(__container, __props = {}) {
+    `\nfunction __createFrontComponentIdentifierPrefix() {
+      const __universalIdentifier =
+        typeof ${FRONT_COMPONENT_DEFINITION_NAME}.universalIdentifier === 'string'
+          ? ${FRONT_COMPONENT_DEFINITION_NAME}.universalIdentifier.replace(/[^A-Za-z0-9_-]/g, '-')
+          : '';
+      let __instanceIdentifier;
+      if (typeof globalThis.crypto?.getRandomValues === 'function') {
+        const __randomBytes = new Uint8Array(8);
+        globalThis.crypto.getRandomValues(__randomBytes);
+        __instanceIdentifier = Array.from(__randomBytes, (byte) =>
+          byte.toString(16).padStart(2, '0'),
+        ).join('');
+      } else {
+        __instanceIdentifier =
+          Date.now().toString(36) +
+          Math.random().toString(36).slice(2);
+      }
+      return (
+        ['twenty-front-component', __universalIdentifier, __instanceIdentifier]
+          .filter(Boolean)
+          .join('-') + '-'
+      );
+    }
+export default function __renderFrontComponent(__container, __props = {}) {
       return new Promise((resolve, reject) => {
         let hasSettled = false;
         const timeout = setTimeout(() => {
@@ -64,13 +87,16 @@ export const unwrapDefineFrontComponentToDirectExport = (
           return __frontComponentJsx(${FRONT_COMPONENT_DEFINITION_NAME}.component, __props);
         }
         try {
-          __createRoot(__container, { onUncaughtError(error) {
+          __createRoot(__container, {
+            identifierPrefix: __createFrontComponentIdentifierPrefix(),
+            onUncaughtError(error) {
             if (hasSettled) {
               queueMicrotask(() => { throw error; });
               return;
             }
             settle(reject, error);
-          } }).render(__frontComponentJsx(FrontComponentReadyEffect, {}));
+            },
+          }).render(__frontComponentJsx(FrontComponentReadyEffect, {}));
         } catch (error) {
           settle(reject, error);
         }
